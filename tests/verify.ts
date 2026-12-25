@@ -52,6 +52,17 @@ if (part === 'small') {
       check(Buffer.from(text), length < 6 ? [1, 2, 3, PIECE] : [PIECE], squeezeFile);
     }
   }
+  // Long runs of spaces alone, at every place in a word and between all kinds of neighbours.
+  const sides = ['', 'a', '\n', '\t', 'a ', '\n ', '\v', '\u00a0'];
+  for (let blanks = 1; blanks <= 40; blanks++) {
+    for (let shift = 0; shift < 4; shift++) {
+      for (const before of sides) {
+        for (const after of sides) {
+          check(Buffer.from('b'.repeat(shift) + before + ' '.repeat(blanks) + after), [PIECE], squeezeFile);
+        }
+      }
+    }
+  }
   const alphabet = [' ', '\t', '\n', 'a', '\u00a0', '😀'];
   const wide = [...alphabet, ' ', '\t', '\n', '\v', '\f', '\u0001', '\u0008', '\u000e', '\u001f', '!', '\u007f', '\u3000', '\u2028', '\u0085', '\ufeff', 'à'];
   for (let round = 0; round < 24000; round++) {
@@ -73,7 +84,20 @@ if (part === 'small') {
       }
     }
   }
-  for (const blanks of [PIECE - 1, PIECE, PIECE + 1, 3 * PIECE + 5]) {
+  // The same events, also as the end of the file, around the borders of short pieces and of
+  // the system's pages.
+  for (const border of [4096, 8192]) {
+    for (const event of events) {
+      const bytes = Buffer.from(event);
+      for (let shift = -8 - bytes.length; shift <= 8; shift++) {
+        const head = Buffer.alloc(border + shift, 'ab cd ');
+        for (const tail of ['', 'tail \t']) {
+          check(Buffer.concat([head, bytes, Buffer.from(tail)]), [1000, 4095, 4096, PIECE], squeezeFile);
+        }
+      }
+    }
+  }
+  for (const blanks of [4095, 4096, 4097, PIECE - 1, PIECE, PIECE + 1, 3 * PIECE + 5]) {
     for (const [before, after] of [['a', 'b'], ['a', '\nb'], ['\n', 'b'], ['', ''], ['a', ''], ['a\n', '\n']]) {
       check(Buffer.concat([Buffer.from(before), Buffer.alloc(blanks, ' \t '), Buffer.from(after)]), [PIECE], squeezeFile);
     }

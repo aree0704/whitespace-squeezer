@@ -82,43 +82,42 @@ globalThis.areaView = new DataView(area.buffer);
 // what was written. The output never passes the input, so one buffer is enough.
 // The word at to must be TABS: it is never clean, so only the way of the other words needs
 // an end check.
-//
-// Why two loops: V8 compiles the body of an innermost loop twice (it peels the first round
-// off), and here that is only the short way of the clean words. Why the other way stands
-// inside the inner loop: V8 calls a function hot after so many bytes of loop, counted from
-// the end of a loop to its start, and this way each round counts in full.
 function squeezeWords(from, to, out) {
   let at = from | 0; // |0 keeps these plain 32-bit integers in the compiled loop
   const stop = to | 0;
   let o = out | 0;
   let before = 0x80; // 0x80 when the byte before may be a blank or an LF
-  words: for (;;) {
-    for (;;) {
-      let word = areaWords[at];
-      at = (at + 1) | 0;
-      // 0x80 in every byte of 0x20 or less. Exact: no borrow crosses a byte.
-      const low = ~(((word | -0x7f7f7f80) - 0x21212121) | word) & -0x7f7f7f80;
-      // Clean: no two such bytes side by side and none of them odd (a tab is odd). The
-      // shift by 7 brings the lowest bit of every byte to its highest.
-      if ((low & (low << 8 | before | word << 7)) !== 0) {
-        if (at > stop) return o;
-        before = low >>> 24;
-        // 0x80 in every byte that is a tab, then those bytes become spaces.
-        const tab = low & ~(((word & 0x7f7f7f7f) ^ 0x09090909) + 0x7f7f7f7f);
-        word ^= Math.imul(tab >>> 7, 0x09 ^ 0x20); // a named constant would be read each time
-        // Two pairs. What a store writes beyond the new o is overwritten by the next one.
-        let found = pairOutcomes[word & 0xffff] >>> stateAfter[area[(o - 1) | 0]];
-        areaView.setInt16((o - ((found >>> 2) & 1)) | 0, word >>> ((found >>> 2) & 8), true);
-        o = (o + (found & 3)) | 0;
-        found = pairOutcomes[word >>> 16] >>> (found & 24);
-        areaView.setInt16((o - ((found >>> 2) & 1)) | 0, word >>> 16 >>> ((found >>> 2) & 8), true);
-        o = (o + (found & 3)) | 0;
-        continue words;
+  for (;;) {
+    let word = areaWords[at];
+    at = (at + 1) | 0;
+    // 0x80 in every byte of 0x20 or less. Exact: no borrow crosses a byte.
+    const low = ~(((word | -0x7f7f7f80) - 0x21212121) | word) & -0x7f7f7f80;
+    // Clean: no two such bytes side by side and none of them odd (a tab is odd). The
+    // shift by 7 brings the lowest bit of every byte to its highest.
+    if ((low & (low << 8 | before | word << 7)) !== 0) {
+      if (at > stop) return o;
+      // Four spaces after four spaces change nothing. This loop also saves compile time:
+      // V8 compiles the first round of a loop apart ("peels" it), but only of a loop that
+      // has no loop inside. So it does that to this short one and not to the long one.
+      if (word === 0x20202020) {
+        while (areaWords[at] === 0x20202020) at = (at + 1) | 0;
       }
-      areaView.setInt32(o, word, true);
-      o = (o + 4) | 0;
       before = low >>> 24;
+      // 0x80 in every byte that is a tab, then those bytes become spaces.
+      const tab = low & ~(((word & 0x7f7f7f7f) ^ 0x09090909) + 0x7f7f7f7f);
+      word ^= Math.imul(tab >>> 7, 0x09 ^ 0x20); // a named constant would be read each time
+      // Two pairs. What a store writes beyond the new o is overwritten by the next one.
+      let found = pairOutcomes[word & 0xffff] >>> stateAfter[area[(o - 1) | 0]];
+      areaView.setInt16((o - ((found >>> 2) & 1)) | 0, word >>> ((found >>> 2) & 8), true);
+      o = (o + (found & 3)) | 0;
+      found = pairOutcomes[word >>> 16] >>> (found & 24);
+      areaView.setInt16((o - ((found >>> 2) & 1)) | 0, word >>> 16 >>> ((found >>> 2) & 8), true);
+      o = (o + (found & 3)) | 0;
+      continue;
     }
+    areaView.setInt32(o, word, true);
+    o = (o + 4) | 0;
+    before = low >>> 24;
   }
 }
 
@@ -130,7 +129,7 @@ function squeezeWords(from, to, out) {
 // clean words make the quickest rounds.
 function warmUp() {
   area.fill('clean', SAMPLE, SAMPLE + SAMPLE_SIZE);
-  area.write('two  blanks\ttab \n\n \t lead\v \f x', SAMPLE);
+  area.write('two  blanks\ttab \n\n \t lead\v \f x                many', SAMPLE);
   areaWords[(SAMPLE + SAMPLE_SIZE) >> 2] = TABS;
   const call = () => {
     const started = process.hrtime();
