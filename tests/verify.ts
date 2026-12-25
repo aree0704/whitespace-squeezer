@@ -2,9 +2,10 @@
 // node tests/verify.ts <part> [kit directory]
 //   small     every string up to length 7 over space, tab, LF, a; 24,000 random small files
 //   borders   runs, line ends and cut characters at every offset within 8 bytes of a border
-//   examples  the kit's public examples and an empty file, as whole runs of main.ts
+//   examples  the kit's public examples and an empty file
+// Whole runs of main.ts on the ten kinds are checked by tests/bench.py in its first round.
 // The parts are independent; run them side by side.
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { reference } from './reference.ts';
@@ -18,11 +19,11 @@ const source = join(work, 'case.in');
 const target = join(work, 'case.out');
 
 let checked = 0;
-function check(input: Buffer, pieceSizes: number[], run: (from: string, to: string, piece: number) => void) {
+function check(input: Buffer, pieceSizes: number[], run: (from: string, to: string, piece: number) => number[]) {
   const wanted = reference(input);
   writeFileSync(source, input);
   for (const pieceSize of pieceSizes) {
-    run(source, target, pieceSize);
+    run(source, target, pieceSize).forEach(file => closeSync(file));
     const got = readFileSync(target);
     checked++;
     if (!got.equals(wanted)) {
@@ -78,7 +79,6 @@ if (part === 'small') {
     }
   }
 } else {
-  // Whole runs: main.ts in this process, as Node loads it, once for each example.
   const { squeezeFile, PIECE } = load('../squeeze.cjs');
   const input = join(kit, 'examples', 'input');
   for (const name of readdirSync(input)) {

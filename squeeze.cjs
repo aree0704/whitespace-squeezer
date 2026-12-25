@@ -9,7 +9,7 @@
 //   other  we are after text
 const fs = require('fs');
 
-const PIECE = 1 << 16;
+const PIECE = 1 << 18;
 const FRONT = 16; // room before the piece for the byte written last
 const SPACE = 0x20;
 const TAB = 0x09;
@@ -162,8 +162,7 @@ function squeezeFile(source, target, pieceSize) {
     last = area[end - 1];
     writeAll(output, begin, last === SPACE ? end - 1 : end);
   }
-  fs.closeSync(input);
-  fs.closeSync(output);
+  return [input, output];
 }
 
 function main() {
@@ -171,6 +170,9 @@ function main() {
   const to = process.env.MAKEFUN_OUTPUT_DIR || '/output';
   const name = fs.readdirSync(from).find(entry => entry.endsWith('.in'));
   squeezeFile(from + '/' + name, to + '/' + name.slice(0, -3) + '.out', PIECE);
+  // Every write was synchronous and complete; leaving now saves the tear-down, and the
+  // system closes both files.
+  process.exit(0);
 }
 
 module.exports = { main, squeezeFile, PIECE };

@@ -28,7 +28,7 @@ module.exports = function run(squeeze, options = {}) {
   mark('area');
   if (sample > 0) {
     // Every path of the loop once at every alignment (the length is odd), over and over.
-    const text = Buffer.from('plain words, clean words here\nand a  b\tc \t\n\n  \t lead\v \f x é\u3000 end \n \n\t\tt  u\n');
+    const text = Buffer.from('plain words, clean words here\nand a  b\tc \t\n\n  \t lead\v \f x é\u3000 end \n \n\t\tt  u                 v\n');
     for (let n = 0; n < calls; n++) {
       bytes[FRONT - 1] = 0x0a;
       bytes.fill(text, FRONT, FRONT + sample);
