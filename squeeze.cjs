@@ -12,7 +12,6 @@ const fs = require('fs');
 const PIECE = 1 << 18;
 const FRONT = 16; // room before the piece for the byte written last
 const SPACE = 0x20;
-const TAB = 0x09;
 const LF = 0x0a;
 
 // The state is a shift distance into the entries of the pair table.
@@ -73,7 +72,8 @@ stateAfter[SPACE] = OWED;
 stateAfter[LF] = LINE;
 const SAMPLE = FRONT + PIECE + 16; // the warm-up has its own place behind the piece
 const SAMPLE_SIZE = 1024;
-globalThis.area = Buffer.from(new ArrayBuffer(SAMPLE + SAMPLE_SIZE));
+const SAMPLE_OUT = SAMPLE + SAMPLE_SIZE + 16;
+globalThis.area = Buffer.from(new ArrayBuffer(SAMPLE_OUT + SAMPLE_SIZE + 16));
 globalThis.areaWords = new Int32Array(area.buffer);
 globalThis.areaView = new DataView(area.buffer);
 
@@ -97,7 +97,7 @@ function squeezeWords(from, to, out) {
       // 0x80 in every byte that is a tab, then those bytes become spaces.
       const seven = word & 0x7f7f7f7f;
       const tab = low & (seven + 0x77777777) & ~(seven + 0x76767676);
-      word ^= Math.imul(tab >>> 7, TAB ^ SPACE);
+      word ^= Math.imul(tab >>> 7, 0x09 ^ 0x20); // a named constant would be read each time
       let found = pairOutcomes[word & 0xffff] >>> stateAfter[area[(o - 1) | 0]];
       areaView.setInt16((o - ((found >>> 2) & 1)) | 0, (word & 0xffff) >>> ((found >>> 2) & 8), true);
       o = (o + (found & 3)) | 0;
@@ -113,21 +113,21 @@ function squeezeWords(from, to, out) {
 // Gets the loop compiled before the first piece. V8 compiles a hot function on a second
 // thread; with one CPU, going on in the interpreter meanwhile only takes that CPU away
 // from the compiler. So: short calls until the function is hot, then rest until a call
-// runs at compiled speed. The text takes every path at every alignment (its length is
-// odd), so that the compiled code is never thrown away.
+// runs at compiled speed. The start of the text takes every path, so that the compiled
+// code is never thrown away; the rest is clean, because V8 counts rounds of the loop and
+// clean words make the quickest rounds.
 function warmUp() {
-  const text = Buffer.from('plain words, clean words here\nand a  b\tc \t\n\n  \t lead\v \f x \u00e9\u3000 end \n \n\t\tt  u\n');
+  area.fill('clean', SAMPLE, SAMPLE + SAMPLE_SIZE);
+  area.write('two  blanks\ttab \n\n \t lead\v \f x', SAMPLE);
   const call = () => {
-    area[SAMPLE - 1] = LF;
-    area.fill(text, SAMPLE, SAMPLE + SAMPLE_SIZE);
     const started = process.hrtime();
-    squeezeWords(SAMPLE >> 2, (SAMPLE + SAMPLE_SIZE) >> 2, SAMPLE);
+    squeezeWords(SAMPLE >> 2, (SAMPLE + SAMPLE_SIZE) >> 2, SAMPLE_OUT);
     return process.hrtime(started)[1];
   };
   const bell = new Int32Array(new SharedArrayBuffer(4)); // never rung: a sleep
   let slow = Infinity; // the quickest of the first calls, all of them interpreted
   for (let n = 0; n < 30; n++) {
-    if (n > 14) Atomics.wait(bell, 0, 0, 0.5); // V8 asks for the compilation at call 14
+    if (n > 14) Atomics.wait(bell, 0, 0, 0.5); // V8 asks for the compilation at call 13
     const time = call();
     if (n < 6) slow = Math.min(slow, time);
     else if (time < slow / 4) break;
