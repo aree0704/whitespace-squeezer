@@ -62,13 +62,12 @@ function squeezeWords(from, to, out) {
     at = (at + 1) | 0;
     // 0x80 in every byte of 0x20 or less; exact, no borrow crosses a byte
     const low = ~(((word | -0x7f7f7f80) - 0x21212121) | word) & -0x7f7f7f80;
-    if (((low & (low << 8 | before)) | ((low >>> 7) & word)) === 0) {
+    if ((low & (low << 8 | before | word << 7)) === 0) {
       areaView.setInt32(o, word, true);
       o = (o + 4) | 0;
     } else {
       // tabs become spaces: 0x80 where a byte is 0x09
-      const seven = word & 0x7f7f7f7f;
-      const tab = low & (seven + 0x77777777) & ~(seven + 0x76767676);
+      const tab = low & ~(((word & 0x7f7f7f7f) ^ 0x09090909) + 0x7f7f7f7f);
       word ^= Math.imul(tab >>> 7, 0x29);
       let found = pairOutcomes[word & 0xffff] >>> stateAfter[area[(o - 1) | 0]];
       areaView.setInt16((o - ((found >>> 2) & 1)) | 0, (word << 16 >> 16) >>> ((found >>> 2) & 8), true);
