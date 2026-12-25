@@ -140,7 +140,8 @@ function warmUp() {
   const bell = new Int32Array(new SharedArrayBuffer(4)); // never rung: a sleep
   let slow = Infinity; // the quickest of the first calls, all of them interpreted
   for (let n = 0; n < 30; n++) {
-    if (n > 14) Atomics.wait(bell, 0, 0, 0.5); // V8 asks for the compilation at call 13
+    // V8 asks for the compilation at call 13; it takes 2 ms here, longer on a slower CPU.
+    if (n > 14) Atomics.wait(bell, 0, 0, n === 15 ? 1.5 : 0.5);
     const time = call();
     if (n < 6) slow = Math.min(slow, time);
     else if (time < slow / 4) break;
