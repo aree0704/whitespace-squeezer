@@ -55,18 +55,19 @@ function outcomes(first, second) {
 // lengths of these arrays go straight into the loop's machine code.
 // Only the kind of a byte counts, so nine outcomes make the whole table of pairs.
 const LETTER = 0x61;
-globalThis.pairOutcomes = new Int32Array(65536).fill(outcomes(LETTER, LETTER));
-pairOutcomes.fill(outcomes(LETTER, SPACE), SPACE << 8, (SPACE + 1) << 8);
-pairOutcomes.fill(outcomes(LETTER, LF), LF << 8, (LF + 1) << 8);
-const spaceFirst = outcomes(SPACE, LETTER);
-const lineFirst = outcomes(LF, LETTER);
-for (let second = 0; second < 65536; second += 256) {
-  pairOutcomes[SPACE | second] = spaceFirst;
-  pairOutcomes[LF | second] = lineFirst;
+// A row holds the 256 first bytes for one second byte: fill and copyWithin make the 256
+// rows in C++, by doubling, and only the rows of the space and the LF differ.
+globalThis.pairOutcomes = new Int32Array(65536);
+function fillRow(second) {
+  const row = second << 8;
+  pairOutcomes.fill(outcomes(LETTER, second), row, row + 256);
+  pairOutcomes[row | SPACE] = outcomes(SPACE, second);
+  pairOutcomes[row | LF] = outcomes(LF, second);
 }
-for (const first of [SPACE, LF]) {
-  for (const second of [SPACE, LF]) pairOutcomes[first | second << 8] = outcomes(first, second);
-}
+fillRow(0); // any second byte that is text
+for (let done = 256; done < 65536; done *= 2) pairOutcomes.copyWithin(done, 0, done);
+fillRow(SPACE);
+fillRow(LF);
 globalThis.stateAfter = new Uint8Array(256).fill(TEXT);
 stateAfter[SPACE] = OWED;
 stateAfter[LF] = LINE;
