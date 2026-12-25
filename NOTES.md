@@ -36,9 +36,9 @@ The whole of it, on an empty file: first entry 11.5 ms, now 2.2 ms (227 rounds).
 | Sample of mostly clean words | -0.2 a run, not certain | -0.3 | **yes** | V8 counts rounds; clean rounds take half the time |
 | First rest of 1.5 ms, then steps of 0.5 | small, measured only together with another change | | **yes** | fewer wake-ups while the compiler works |
 | First rest of 1.0 or 2.5 ms | +0.05 or -0.09 a run | +0.06 or +0.35 | no | 1.5 is the balance |
-| Sample of 512 bytes, 2 KiB, 4 KiB instead of 1 KiB | +0.2, +0.3, +1.7 a run | +8.9, +0.2, +12.3 | no | compiled later or twice |
+| Sample of 512 bytes, 2 KiB, 4 KiB instead of 1 KiB | +0.2, +0.3, +1.7 a run | +8.9, +0.2, +12.3 | no | with 512 bytes and 4 KiB all 30 calls seem to be used up; not looked into |
 | Function parsed at once (in brackets) | -0.06 a run | -0.05 | no | not worth the odd form |
-| **No peeling** of the long loop, by a short loop inside it | -4.0 the set [-9.9, -1.3] | -4.0 [-6.6, -0.2] | **yes** | compiling 1.87 -> 1.75 ms, and the loop itself is faster |
+| **No peeling** of the long loop, by a short loop inside it | -4.0 the set [-9.9, -1.3] | -4.0 [-6.6, -0.2] | **yes** | compiling 1.87 -> 1.75 ms, and the loop itself is faster. Set B, 59 rounds: -2.6 [-5.1, +1.6]; a third, new set, 124 rounds: -4.6 [-7.0, -2.0] |
 | Seven compiler passes and peeling off by flags, through `require('v8')` | +0.9 a run | +1.0 | no | compiling 1.88 -> 1.16 ms, but loading `v8` costs 2.1 |
 | The same flags through `process.binding('v8')` | -0.9 a run [-1.5, -0.4] | -0.8 | **no** | not a built-in module but a deprecated way to Node's internals, and its warning would have to be silenced; measured before the row "no peeling", which takes part of the same gain |
 | Smaller forms of the same code (five tried) | compiling 1.73 to 1.97 ms | | no | no gain |
@@ -63,6 +63,8 @@ that V8 optimises.
 | 10 one loop with a short one inside (the entry) | 42.1 | 105 | 110 | **yes** | no peeling, no end check for clean words |
 | clean words two at a time | 44.0, against 44.7 | +30 | +102 | no | compiling +0.54 ms a run, and hot too late |
 | one loop over both pairs, state in a register | 53.8 | | | no | the chain gets longer |
+| design 10, the table knows tabs, lookups before the conversion | 43.4 and 43.9, against 43.2 and 42.5 | | | no | the conversion was not what the loop waits for |
+| design 10, the way of the clean words first in the code | 42.6 and 43.0, against 42.3 and 42.6 | | | no | no gain |
 | 11 windows of 64 bits (BigInt) | 487 | | | no | V8 allocates the BigInts |
 | 12 `indexOf` and `copyWithin` | 319 | 478 | 481 | no | something changes every few bytes |
 | latin1 string and regular expressions (`tests/regex.ts`) | | 841 | 842 | no | |
