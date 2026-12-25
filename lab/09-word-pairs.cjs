@@ -32,14 +32,20 @@ function outcome(state, first, second) {
   return (count - skip - back) | back << 2 | state | skip << 5;
 }
 
-const pairs = new Int32Array(65536).fill(0x0a0a0a); // two text bytes, in every state
-for (const special of [0x20, 0x0a]) {
-  for (let other = 0; other < 256; other++) {
-    for (const [first, second] of [[special, other], [other, special]]) {
-      pairs[first | second << 8] =
-        outcome(LINE, first, second) | outcome(TEXT, first, second) << TEXT | outcome(OWED, first, second) << OWED;
-    }
-  }
+const outcomes = (first, second) =>
+  outcome(LINE, first, second) | outcome(TEXT, first, second) << TEXT | outcome(OWED, first, second) << OWED;
+// Only the kind of a byte counts, so nine outcomes make the whole table; fill runs in C++.
+const pairs = new Int32Array(65536).fill(outcomes(0x61, 0x61));
+pairs.fill(outcomes(0x61, 0x20), 0x2000, 0x2100);
+pairs.fill(outcomes(0x61, 0x0a), 0x0a00, 0x0b00);
+const afterSpace = outcomes(0x20, 0x61);
+const afterLine = outcomes(0x0a, 0x61);
+for (let second = 0; second < 65536; second += 256) {
+  pairs[0x20 | second] = afterSpace;
+  pairs[0x0a | second] = afterLine;
+}
+for (const first of [0x20, 0x0a]) {
+  for (const second of [0x20, 0x0a]) pairs[first | second << 8] = outcomes(first, second);
 }
 globalThis.pairOutcomes = pairs;
 globalThis.stateAfter = new Uint8Array(256).fill(TEXT);

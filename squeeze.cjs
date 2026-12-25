@@ -53,17 +53,26 @@ function outcomes(first, second) {
 
 // Globals that are set once are constants to the optimising compiler: the addresses and
 // lengths of these arrays go straight into the loop's machine code.
-globalThis.pairOutcomes = new Int32Array(65536).fill(outcomes(0x61, 0x61));
-for (let other = 0; other < 256; other++) {
-  pairOutcomes[SPACE | other << 8] = outcomes(SPACE, other);
-  pairOutcomes[LF | other << 8] = outcomes(LF, other);
-  pairOutcomes[other | SPACE << 8] = outcomes(other, SPACE);
-  pairOutcomes[other | LF << 8] = outcomes(other, LF);
+// Only the kind of a byte counts, so nine outcomes make the whole table of pairs.
+const LETTER = 0x61;
+globalThis.pairOutcomes = new Int32Array(65536).fill(outcomes(LETTER, LETTER));
+pairOutcomes.fill(outcomes(LETTER, SPACE), SPACE << 8, (SPACE + 1) << 8);
+pairOutcomes.fill(outcomes(LETTER, LF), LF << 8, (LF + 1) << 8);
+const spaceFirst = outcomes(SPACE, LETTER);
+const lineFirst = outcomes(LF, LETTER);
+for (let second = 0; second < 65536; second += 256) {
+  pairOutcomes[SPACE | second] = spaceFirst;
+  pairOutcomes[LF | second] = lineFirst;
+}
+for (const first of [SPACE, LF]) {
+  for (const second of [SPACE, LF]) pairOutcomes[first | second << 8] = outcomes(first, second);
 }
 globalThis.stateAfter = new Uint8Array(256).fill(TEXT);
 stateAfter[SPACE] = OWED;
 stateAfter[LF] = LINE;
-globalThis.area = Buffer.from(new ArrayBuffer(FRONT + PIECE + 16));
+const SAMPLE = FRONT + PIECE + 16; // the warm-up has its own place behind the piece
+const SAMPLE_SIZE = 1024;
+globalThis.area = Buffer.from(new ArrayBuffer(SAMPLE + SAMPLE_SIZE));
 globalThis.areaWords = new Int32Array(area.buffer);
 globalThis.areaView = new DataView(area.buffer);
 
@@ -100,6 +109,30 @@ function squeezeWords(from, to, out) {
   return o;
 }
 
+// Gets the loop compiled before the first piece. V8 compiles a hot function on a second
+// thread; with one CPU, going on in the interpreter meanwhile only takes that CPU away
+// from the compiler. So: short calls until the function is hot, then rest until a call
+// runs at compiled speed. The text takes every path at every alignment (its length is
+// odd), so that the compiled code is never thrown away.
+function warmUp() {
+  const text = Buffer.from('plain words, clean words here\nand a  b\tc \t\n\n  \t lead\v \f x \u00e9\u3000 end \n \n\t\tt  u\n');
+  const call = () => {
+    area[SAMPLE - 1] = LF;
+    area.fill(text, SAMPLE, SAMPLE + SAMPLE_SIZE);
+    const started = process.hrtime();
+    squeezeWords(SAMPLE >> 2, (SAMPLE + SAMPLE_SIZE) >> 2, SAMPLE);
+    return process.hrtime(started)[1];
+  };
+  const bell = new Int32Array(new SharedArrayBuffer(4)); // never rung: a sleep
+  let slow = Infinity; // the quickest of the first calls, all of them interpreted
+  for (let n = 0; n < 30; n++) {
+    if (n > 14) Atomics.wait(bell, 0, 0, 0.5); // V8 asks for the compilation at call 14
+    const time = call();
+    if (n < 6) slow = Math.min(slow, time);
+    else if (time < slow / 4) break;
+  }
+}
+
 // The bytes FRONT..end of the area. The last word is filled up with text, which is
 // written byte for byte and so can be taken off again.
 function squeezePiece(end) {
@@ -116,9 +149,12 @@ function squeezeFile(source, target, pieceSize) {
   const input = fs.openSync(source, 'r');
   const output = fs.openSync(target, 'w');
   let last = LF;
+  let cold = true;
   for (;;) {
     const count = fs.readSync(input, area, FRONT, pieceSize, null);
     if (count === 0) break;
+    if (cold && count === PIECE) warmUp(); // not worth it for a small file
+    cold = false;
     area[FRONT - 1] = last;
     // An owed space stands just before the piece and is written with it.
     const begin = last === SPACE ? FRONT - 1 : FRONT;

@@ -15,7 +15,8 @@ const SPACE = 0x20;
 // that V8 compiles the loop once, having seen every path; rest: then sleep this many ms,
 // so that the compile thread has the CPU alone.
 module.exports = function run(squeeze, options = {}) {
-  const { pieceSize = 1 << 16, rest = 0, sample = 0, calls = 1 } = options;
+  // slice, slices: the first piece goes in short calls of real data, then the rest.
+  const { pieceSize = 1 << 16, rest = 0, sample = 0, calls = 1, slice = 1024, slices = 0 } = options;
   mark('load');
   const from = process.env.MAKEFUN_INPUT_DIR || '/input';
   const to = process.env.MAKEFUN_OUTPUT_DIR || '/output';
@@ -34,7 +35,7 @@ module.exports = function run(squeeze, options = {}) {
       squeeze(bytes, view, FRONT, FRONT + sample, FRONT);
     }
     mark('sample');
-    if (rest > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, rest);
+    if (rest > 0 && slices === 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, rest);
     mark('rest');
   }
   bytes[FRONT - 1] = 0x0a;
@@ -44,7 +45,18 @@ module.exports = function run(squeeze, options = {}) {
     const count = fs.readSync(input, bytes, FRONT, pieceSize, null);
     mark('read');
     if (count === 0) break;
-    const o = squeeze(bytes, view, FRONT, FRONT + count, FRONT);
+    let i = FRONT;
+    let o = FRONT;
+    if (pieces === 0 && slices > 0) {
+      for (let n = 0; n < slices && i + slice < FRONT + count; n++) {
+        o = squeeze(bytes, view, i, i + slice, o);
+        i += slice;
+      }
+      mark('slices');
+      if (rest > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, rest);
+      mark('rest');
+    }
+    o = squeeze(bytes, view, i, FRONT + count, o);
     mark(pieces++ < 6 ? 'loop first 6' : 'loop');
     const last = bytes[o - 1];
     const stop = last === SPACE ? o - 1 : o;
