@@ -72,6 +72,7 @@ stateAfter[SPACE] = OWED;
 stateAfter[LF] = LINE;
 const SAMPLE = FRONT + PIECE + 16; // the warm-up has its own place behind the piece
 const SAMPLE_SIZE = 1024;
+const TABS = 0x09090909; // stands behind the last word
 const SAMPLE_OUT = SAMPLE + SAMPLE_SIZE + 16;
 globalThis.area = Buffer.from(new ArrayBuffer(SAMPLE_OUT + SAMPLE_SIZE + 16));
 globalThis.areaWords = new Int32Array(area.buffer);
@@ -79,35 +80,46 @@ globalThis.areaView = new DataView(area.buffer);
 
 // Squeezes the words from..to of the area, writing from byte out on; returns the end of
 // what was written. The output never passes the input, so one buffer is enough.
+// The word at to must be TABS: it is never clean, so only the way of the other words needs
+// an end check.
+//
+// Why two loops: V8 compiles the body of an innermost loop twice (it peels the first round
+// off), and here that is only the short way of the clean words. Why the other way stands
+// inside the inner loop: V8 calls a function hot after so many bytes of loop, counted from
+// the end of a loop to its start, and this way each round counts in full.
 function squeezeWords(from, to, out) {
   let at = from | 0; // |0 keeps these plain 32-bit integers in the compiled loop
   const stop = to | 0;
   let o = out | 0;
   let before = 0x80; // 0x80 when the byte before may be a blank or an LF
-  while (at < stop) {
-    let word = areaWords[at];
-    at = (at + 1) | 0;
-    // 0x80 in every byte of 0x20 or less. Exact: no borrow crosses a byte.
-    const low = ~(((word | -0x7f7f7f80) - 0x21212121) | word) & -0x7f7f7f80;
-    // Clean: no two such bytes side by side and none of them odd (a tab is odd). The
-    // shift by 7 brings the lowest bit of every byte to its highest.
-    if ((low & (low << 8 | before | word << 7)) === 0) {
+  words: for (;;) {
+    for (;;) {
+      let word = areaWords[at];
+      at = (at + 1) | 0;
+      // 0x80 in every byte of 0x20 or less. Exact: no borrow crosses a byte.
+      const low = ~(((word | -0x7f7f7f80) - 0x21212121) | word) & -0x7f7f7f80;
+      // Clean: no two such bytes side by side and none of them odd (a tab is odd). The
+      // shift by 7 brings the lowest bit of every byte to its highest.
+      if ((low & (low << 8 | before | word << 7)) !== 0) {
+        if (at > stop) return o;
+        before = low >>> 24;
+        // 0x80 in every byte that is a tab, then those bytes become spaces.
+        const tab = low & ~(((word & 0x7f7f7f7f) ^ 0x09090909) + 0x7f7f7f7f);
+        word ^= Math.imul(tab >>> 7, 0x09 ^ 0x20); // a named constant would be read each time
+        // Two pairs. What a store writes beyond the new o is overwritten by the next one.
+        let found = pairOutcomes[word & 0xffff] >>> stateAfter[area[(o - 1) | 0]];
+        areaView.setInt16((o - ((found >>> 2) & 1)) | 0, word >>> ((found >>> 2) & 8), true);
+        o = (o + (found & 3)) | 0;
+        found = pairOutcomes[word >>> 16] >>> (found & 24);
+        areaView.setInt16((o - ((found >>> 2) & 1)) | 0, word >>> 16 >>> ((found >>> 2) & 8), true);
+        o = (o + (found & 3)) | 0;
+        continue words;
+      }
       areaView.setInt32(o, word, true);
       o = (o + 4) | 0;
-    } else {
-      // 0x80 in every byte that is a tab, then those bytes become spaces.
-      const tab = low & ~(((word & 0x7f7f7f7f) ^ 0x09090909) + 0x7f7f7f7f);
-      word ^= Math.imul(tab >>> 7, 0x09 ^ 0x20); // a named constant would be read each time
-      let found = pairOutcomes[word & 0xffff] >>> stateAfter[area[(o - 1) | 0]];
-      areaView.setInt16((o - ((found >>> 2) & 1)) | 0, (word & 0xffff) >>> ((found >>> 2) & 8), true);
-      o = (o + (found & 3)) | 0;
-      found = pairOutcomes[word >>> 16] >>> (found & 24);
-      areaView.setInt16((o - ((found >>> 2) & 1)) | 0, word >>> 16 >>> ((found >>> 2) & 8), true);
-      o = (o + (found & 3)) | 0;
+      before = low >>> 24;
     }
-    before = low >>> 24;
   }
-  return o;
 }
 
 // Gets the loop compiled before the first piece. V8 compiles a hot function on a second
@@ -119,6 +131,7 @@ function squeezeWords(from, to, out) {
 function warmUp() {
   area.fill('clean', SAMPLE, SAMPLE + SAMPLE_SIZE);
   area.write('two  blanks\ttab \n\n \t lead\v \f x', SAMPLE);
+  areaWords[(SAMPLE + SAMPLE_SIZE) >> 2] = TABS;
   const call = () => {
     const started = process.hrtime();
     squeezeWords(SAMPLE >> 2, (SAMPLE + SAMPLE_SIZE) >> 2, SAMPLE_OUT);
@@ -138,7 +151,8 @@ function warmUp() {
 // written byte for byte and so can be taken off again.
 function squeezePiece(end) {
   const fill = -end & 3;
-  area.fill(0x61, end, end + fill);
+  area.fill(LETTER, end, end + fill);
+  areaWords[(end + fill) >> 2] = TABS;
   return squeezeWords(FRONT >> 2, (end + fill) >> 2, FRONT) - fill;
 }
 
