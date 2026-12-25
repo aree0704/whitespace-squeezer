@@ -50,6 +50,7 @@ def main():
     parser.add_argument("--cases", default="")
     parser.add_argument("--cpu", type=int, default=3)
     parser.add_argument("--node", default="node")
+    parser.add_argument("--unchecked", action="store_true", help="for start-up experiments that write nothing")
     parser.add_argument("programs", nargs="+")
     options = parser.parse_args()
 
@@ -63,6 +64,12 @@ def main():
         programs[name] = os.path.abspath(path)
 
     work = os.path.join(directory, "bench")
+    for name, path in programs.items():
+        if path.endswith(".cjs"):  # a design of the lab: start it as an entry is started
+            os.makedirs(os.path.join(work, "start", name), exist_ok=True)
+            programs[name] = os.path.join(work, "start", name, "main.ts")
+            with open(programs[name], "w") as launcher:
+                launcher.write(f"require('{path}');\n")
     for case in cases:
         os.makedirs(os.path.join(work, "in", case), exist_ok=True)
         link = os.path.join(work, "in", case, case + ".in")
@@ -92,7 +99,7 @@ def main():
             code, cpu, wall = run([options.node, programs[program]], environment, options.cpu)
             if code != 0:
                 sys.exit(f"{program} on {case}: exit code {code}")
-            if program != "nothing" and rounds == 0:
+            if program != "nothing" and rounds == 0 and not options.unchecked:
                 with open(target, "rb") as written:
                     if written.read() != answers[case]:
                         sys.exit(f"{program} on {case}: wrong answer")
