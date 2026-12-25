@@ -19,6 +19,10 @@ different occasions differ by a few milliseconds; differences are paired within 
 | `process.exit(0)` when all is written | -0.5 a run [-1.0, 0.0] | -0.5 | **yes** | skips the tear-down; documented |
 | Table of pairs filled by JavaScript | about 20 a run | same | no | replaced by the next row |
 | Table of pairs from nine outcomes, `fill` + `copyWithin` | about 0.1 a run | same | **yes** | C++ does the bulk |
+| No table for an empty file; `process.reallyExit` | no difference | | no | too little to see |
+| A `package.json` beside main.ts (ends the search for one) | +0.1 a run [-0.3, +0.5] | +0.3 | no | no difference |
+
+The whole of it, on an empty file: first entry 11.5 ms, now 2.2 ms (227 rounds).
 
 ## Getting the loop compiled
 
@@ -30,6 +34,17 @@ different occasions differ by a few milliseconds; differences are paired within 
 | Sample calls, then a fixed rest of 2 ms | -3.1 a run [-4.1, -1.7] | -2.7 | as below | one compilation, no deopt, CPU left to the compiler |
 | The same, rest until a call is fast | like the fixed rest | same | **yes** | fits a slower machine |
 | Sample of mostly clean words | -0.2 a run, not certain | -0.3 | **yes** | V8 counts rounds; clean rounds take half the time |
+| First rest of 1.5 ms, then steps of 0.5 | small, measured only together with another change | | **yes** | fewer wake-ups while the compiler works |
+| First rest of 1.0 or 2.5 ms | +0.05 or -0.09 a run | +0.06 or +0.35 | no | 1.5 is the balance |
+| Sample of 512 bytes, 2 KiB, 4 KiB instead of 1 KiB | +0.2, +0.3, +1.7 a run | +8.9, +0.2, +12.3 | no | compiled later or twice |
+| Function parsed at once (in brackets) | -0.06 a run | -0.05 | no | not worth the odd form |
+| **No peeling** of the long loop, by a short loop inside it | -4.0 the set [-9.9, -1.3] | -4.0 [-6.6, -0.2] | **yes** | compiling 1.87 -> 1.75 ms, and the loop itself is faster |
+| Seven compiler passes and peeling off by flags, through `require('v8')` | +0.9 a run | +1.0 | no | compiling 1.88 -> 1.16 ms, but loading `v8` costs 2.1 |
+| The same flags through `process.binding('v8')` | -0.9 a run [-1.5, -0.4] | -0.8 | **no** | not a built-in module but a deprecated way to Node's internals, and its warning would have to be silenced; measured before the row "no peeling", which takes part of the same gain |
+| Smaller forms of the same code (five tried) | compiling 1.73 to 1.97 ms | | no | no gain |
+
+Checked besides: no garbage collection happens in a run, and `squeezeWords` is the only function
+that V8 optimises.
 
 ## The loop
 
@@ -42,15 +57,21 @@ different occasions differ by a few milliseconds; differences are paired within 
 | 05 automaton as a shift | 96 | 212 | 212 | no | array checks cost more than the chain |
 | 06 pair table, constant globals, cheap build | 56 | 150 | 149 | no | still waits for each load |
 | 08 clean words whole, others packed | 52 | 165 | 163 | no | more code to compile |
-| 09 clean words whole, others by pair outcomes | 46 | 121 | 125 | **yes** | little code, fast both ways |
-| 10 the same as two inner loops | 45 | worse by 17 in 3 files | +46 | no | twice the code, hot later; saves 5, costs 9 |
+| 09 clean words whole, others by pair outcomes | 46, later 44 | 121 | 125 | base of 10 | little code, fast both ways |
+| two inner loops, one for each kind of word | 45 | worse by 17 in 3 files | +46 | no | twice the code, hot later; saves 5, costs 9 |
+| inner loop over clean words, tabs behind the end | 43.9 | -0.9 [-6.3, +1.6] | -0.8 | replaced | the next row is simpler and faster |
+| 10 one loop with a short one inside (the entry) | 42.1 | 105 | 110 | **yes** | no peeling, no end check for clean words |
+| clean words two at a time | 44.0, against 44.7 | +30 | +102 | no | compiling +0.54 ms a run, and hot too late |
+| one loop over both pairs, state in a register | 53.8 | | | no | the chain gets longer |
 | 11 windows of 64 bits (BigInt) | 487 | | | no | V8 allocates the BigInts |
 | 12 `indexOf` and `copyWithin` | 319 | 478 | 481 | no | something changes every few bytes |
 | latin1 string and regular expressions (`tests/regex.ts`) | | 841 | 842 | no | |
 
 Smaller trials on design 09, all dropped: state kept in a register through a table (47.5 loop),
 the two pairs as an inner loop (52.2; +1.7 in three files), skipping words of four spaces
-(46.0; +1.5 [-1.1, +3.3]), sending every word of a dense piece through the pairs (54.0).
+(46.0; +1.5 [-1.1, +3.3]; in design 10, with another form of the loop, the same skip pays),
+sending every word of a dense piece through the pairs (54.0), a way of its own for a lone tab
+(45.3). Kept: a shorter test for tabs (-0.8) and one mask for "clean" (-1.5).
 
 What made the loop fast was mostly what V8 made of it:
 
@@ -67,5 +88,9 @@ What made the loop fast was mostly what V8 made of it:
 | Separate input and output areas in one buffer | loop +2 | no | more cache for nothing |
 | Pieces of 32 KiB | +1.7 in 3 files [+0.1, +4.0] | no | more system calls |
 | 64, 128, 512 KiB, 1 MiB against 256 KiB | no difference seen | 256 KiB | few calls, fits the cache |
+| 64, 128, 512 KiB again, in a warm process | +2.0, -0.5, +2.0 the set, all within the noise | 256 KiB | |
+| Write whole pages only, the rest carried over | +6 the set, warm (writes alone: -1) | no | the source of each write is then at an odd address |
+| The same with source and target both on a page border | +3 the set, warm | no | cause not found |
+| Piece read to a cache-line or page border | +1.9, +1.5, within the noise | no | |
 
 Reading 8.7 MB costs about 1.2 ms and writing it 2.5 ms: the floor for files.
