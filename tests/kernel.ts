@@ -13,7 +13,7 @@ const FRONT = 16;
 
 type Squeeze = (bytes: Uint8Array, view: DataView, i: number, end: number, o: number) => number;
 
-const { area, areaView } = load('../lab/area.cjs')(FRONT + piece + 16);
+const { area, areaView } = load('../lab/frame.cjs').makeArea(FRONT + piece + 16);
 
 function pass(squeeze: Squeeze, input: Buffer): number {
   let spent = 0;
